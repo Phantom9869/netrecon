@@ -1,116 +1,197 @@
 """Tests for ssl_check module."""
-import unittest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import patch, MagicMock
-from netrecon.models import SslResult
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from netrecon.models import ReconReport, SslResult
 from netrecon.modules import ssl_check
+from netrecon.report import html_report
 
 
-class TestSslCheck(unittest.TestCase):
-
-    def _make_result(self, days_left=90, tls="TLSv1.3", valid=True) -> SslResult:
-        expiry = datetime.now(timezone.utc) + timedelta(days=days_left)
-        return SslResult(
-            valid=valid,
-            subject="example.com",
-            issuer="Let's Encrypt",
-            expiry=expiry,
-            days_left=days_left,
-            tls_version=tls,
-            cipher="TLS_AES_256_GCM_SHA384",
-            san=["example.com", "www.example.com"],
-        )
-
-    # ── Expiry warnings ───────────────────────────────────────────────
-
-    def test_healthy_cert_no_issues(self):
-        r = self._make_result(days_left=90)
-        issues = []
-        if r.days_left < 0:
-            issues.append("expired")
-        elif r.days_left < ssl_check._EXPIRY_CRIT_DAYS:
-            issues.append("critical")
-        elif r.days_left < ssl_check._EXPIRY_WARN_DAYS:
-            issues.append("warn")
-        self.assertEqual(issues, [])
-
-    def test_expired_cert_raises_issue(self):
-        r = self._make_result(days_left=-5)
-        issues = []
-        if r.days_left < 0:
-            issues.append("Certificate is EXPIRED")
-        self.assertIn("Certificate is EXPIRED", issues)
-
-    def test_cert_expiring_soon_warn(self):
-        r = self._make_result(days_left=20)
-        issues = []
-        if 0 < r.days_left < ssl_check._EXPIRY_WARN_DAYS:
-            issues.append(f"Certificate expires soon ({r.days_left} days)")
-        self.assertTrue(any("expires soon" in i for i in issues))
-
-    def test_cert_expiring_critically(self):
-        r = self._make_result(days_left=5)
-        issues = []
-        if 0 < r.days_left < ssl_check._EXPIRY_CRIT_DAYS:
-            issues.append("renew immediately")
-        self.assertTrue(any("renew immediately" in i for i in issues))
-
-    # ── Protocol checks ───────────────────────────────────────────────
-
-    def test_weak_tls_version_flagged(self):
-        for weak in ("TLSv1", "TLSv1.1", "SSLv3"):
-            r = self._make_result(tls=weak)
-            issues = []
-            if r.tls_version in ssl_check._WEAK_PROTOCOLS:
-                issues.append(f"Weak protocol in use: {r.tls_version}")
-            self.assertTrue(any("Weak protocol" in i for i in issues),
-                            f"{weak} should be flagged as weak")
-
-    def test_tls_13_not_flagged(self):
-        r = self._make_result(tls="TLSv1.3")
-        issues = []
-        if r.tls_version in ssl_check._WEAK_PROTOCOLS:
-            issues.append("weak")
-        self.assertEqual(issues, [])
-
-    def test_tls_12_not_flagged(self):
-        r = self._make_result(tls="TLSv1.2")
-        issues = []
-        if r.tls_version in ssl_check._WEAK_PROTOCOLS:
-            issues.append("weak")
-        self.assertEqual(issues, [])
-
-    # ── SANs ──────────────────────────────────────────────────────────
-
-    def test_no_san_adds_issue(self):
-        r = SslResult(valid=True, san=[])
-        issues = []
-        if not r.san:
-            issues.append("No Subject Alternative Names (SANs)")
-        self.assertIn("No Subject Alternative Names (SANs)", issues)
-
-    def test_has_san_no_issue(self):
-        r = self._make_result()  # has SANs
-        issues = []
-        if not r.san:
-            issues.append("No SANs")
-        self.assertEqual(issues, [])
-
-    # ── Invalid cert ──────────────────────────────────────────────────
-
-    def test_invalid_cert_marked(self):
-        r = self._make_result(valid=False)
-        self.assertFalse(r.valid)
-
-    # ── Connection failure path ───────────────────────────────────────
-
-    def test_connection_error_returns_result(self):
-        with patch("ssl.create_default_context") as mock_ctx:
-            mock_ctx.return_value.wrap_socket.side_effect = OSError("refused")
-            result = ssl_check.run("192.0.2.1", port=443)   # TEST-NET — never routed
-        self.assertFalse(result.valid)
-        self.assertTrue(len(result.issues) > 0)
+def _cert_dict(cn="example.com", issuer="Let's Encrypt", days_left=90, sans=None):
+    expiry = datetime.now(timezone.utc) + timedelta(days=days_left)
+    stamp = expiry.strftime("%b %d %H:%M:%S %Y GMT")
+    return {
+        "subject": ((("commonName", cn),),),
+        "issuer": ((("organizationName", issuer),),),
+        "notAfter": stamp,
+        "subjectAltName": tuple(("DNS", name) for name in (sans or [cn])),
+    }
 
 
-if __name__ == "__main__":
-    unittest.main()
+def _fake_ssock(cert, version="TLSv1.3", cipher="TLS_AES_256_GCM_SHA384"):
+    ssock = MagicMock()
+    ssock.getpeercert.return_value = cert
+    ssock.version.return_value = version
+    ssock.cipher.return_value = (cipher, "TLSv1.3", 256)
+    ssock.__enter__.return_value = ssock
+    ssock.__exit__.return_value = False
+    return ssock
+
+
+def _run_with_socket(ssock, *, verify_error=None):
+    with patch.object(ssl_check, "_handshake") as mocked:
+        if verify_error is not None:
+            mocked.side_effect = [verify_error, ssock]
+        else:
+            mocked.return_value = ssock
+        return ssl_check.run("example.com", port=443)
+
+
+def test_healthy_cert_has_no_issues():
+    result = _run_with_socket(_fake_ssock(_cert_dict(days_left=90)))
+    assert result.valid is True
+    assert result.subject == "example.com"
+    assert result.issuer == "Let's Encrypt"
+    assert result.days_left is not None and result.days_left >= 89
+    assert result.san == ["example.com"]
+    assert result.issues == []
+
+
+def test_expired_cert_is_inspected_after_verification_fails():
+    import ssl
+
+    cert = _cert_dict(days_left=-5, sans=["example.com", "www.example.com"])
+    err = ssl.SSLCertVerificationError("certificate has expired")
+    result = _run_with_socket(_fake_ssock(cert, version="TLSv1.2"), verify_error=err)
+    assert result.valid is False
+    assert result.subject == "example.com"
+    assert result.san == ["example.com", "www.example.com"]
+    assert any("EXPIRED" in issue for issue in result.issues)
+    assert any("Certificate verification failed" in issue for issue in result.issues)
+
+
+def test_cert_expiring_soon_is_a_warning():
+    result = SslResult(valid=True, days_left=20, san=["example.com"], tls_version="TLSv1.3")
+    ssl_check.add_quality_issues(result)
+    assert any("renew soon" in issue for issue in result.issues)
+    assert all("EXPIRED" not in issue for issue in result.issues)
+
+
+def test_cert_expiring_critically():
+    result = SslResult(valid=True, days_left=5, san=["example.com"], tls_version="TLSv1.3")
+    ssl_check.add_quality_issues(result)
+    assert any("renew immediately" in issue for issue in result.issues)
+
+
+def test_missing_expiry_is_not_treated_as_already_expired():
+    result = SslResult(valid=True, days_left=None, expiry=None, san=["example.com"], tls_version="TLSv1.3")
+    ssl_check.add_quality_issues(result)
+    assert result.issues == []
+
+
+def test_weak_tls_versions_are_flagged():
+    for weak in ("TLSv1", "TLSv1.1", "SSLv3"):
+        result = SslResult(valid=True, days_left=90, san=["example.com"], tls_version=weak)
+        ssl_check.add_quality_issues(result)
+        assert any("Weak protocol" in issue for issue in result.issues), weak
+
+
+def test_tls_12_and_13_are_not_flagged():
+    for version in ("TLSv1.2", "TLSv1.3"):
+        result = SslResult(valid=True, days_left=90, san=["example.com"], tls_version=version)
+        ssl_check.add_quality_issues(result)
+        assert result.issues == []
+
+
+def test_missing_sans_add_an_issue():
+    result = SslResult(valid=True, days_left=90, san=[], tls_version="TLSv1.3")
+    ssl_check.add_quality_issues(result)
+    assert any("Subject Alternative Names" in issue for issue in result.issues)
+
+
+def test_parse_space_padded_openssl_timestamp():
+    parsed = ssl_check._parse_cert_time("Dec  1 00:00:00 2027 GMT")
+    assert parsed == datetime(2027, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def test_parse_cert_time_rejects_garbage():
+    assert ssl_check._parse_cert_time("") is None
+    assert ssl_check._parse_cert_time("not-a-date") is None
+
+
+def _openssl_der(tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is not installed")
+    key = tmp_path / "key.pem"
+    cert = tmp_path / "cert.pem"
+    der_path = tmp_path / "cert.der"
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(key), "-out", str(cert), "-days", "1",
+            "-subj", "/CN=expired.example",
+            "-addext", "subjectAltName=DNS:expired.example",
+        ],
+        check=True, capture_output=True,
+    )
+    subprocess.run(
+        ["openssl", "x509", "-in", str(cert), "-outform", "DER", "-out", str(der_path)],
+        check=True, capture_output=True,
+    )
+    return der_path.read_bytes()
+
+
+def test_unverified_der_certificate_is_decoded(tmp_path):
+    import ssl as stdlib_ssl
+
+    der = _openssl_der(tmp_path)
+    decoded = ssl_check._decode_der_cert(der)
+    assert decoded
+    mapped = dict(x[0] for x in decoded.get("subject", []))
+    assert mapped.get("commonName") == "expired.example"
+    sans = [val for kind, val in decoded.get("subjectAltName", []) if kind == "DNS"]
+    assert "expired.example" in sans
+
+    ssock = MagicMock()
+    ssock.getpeercert.side_effect = lambda binary_form=False: der if binary_form else {}
+    ssock.version.return_value = "TLSv1.2"
+    ssock.cipher.return_value = ("ECDHE-RSA-AES128-GCM-SHA256", "TLSv1.2", 128)
+    ssock.__enter__.return_value = ssock
+    ssock.__exit__.return_value = False
+
+    err = stdlib_ssl.SSLCertVerificationError("self signed certificate")
+    result = _run_with_socket(ssock, verify_error=err)
+    assert result.valid is False
+    assert result.subject == "expired.example"
+    assert "expired.example" in result.san
+    assert any("Certificate verification failed" in issue for issue in result.issues)
+
+
+def test_connection_error_returns_a_result_without_hanging():
+    with patch.object(ssl_check.socket, "create_connection", side_effect=OSError("refused")):
+        result = ssl_check.run("192.0.2.1", port=443)
+    assert result.valid is False
+    assert result.days_left is None
+    assert any("Connection failed" in issue for issue in result.issues)
+    assert all("expires in 0 days" not in issue for issue in result.issues)
+
+
+def test_invalid_port_does_not_connect():
+    with patch.object(ssl_check.socket, "create_connection") as connect:
+        result = ssl_check.run("example.com", port=0)
+    connect.assert_not_called()
+    assert result.valid is False
+    assert any("Invalid port" in issue for issue in result.issues)
+
+
+def test_html_report_handles_unknown_expiry(tmp_path):
+    report = ReconReport(target="example.com")
+    report.ssl = SslResult(valid=False, subject="example.com", days_left=None, issues=["verification failed"])
+    path = tmp_path / "report.html"
+    html_report.save(report, path)
+    text = path.read_text()
+    assert "example.com" in text
+    assert "verification failed" in text
+
+
+def test_summary_does_not_crash_when_expiry_is_unknown(capsys):
+    report = ReconReport(target="example.com")
+    report.ssl = SslResult(valid=False, tls_version="TLSv1.2", days_left=None, issuer="Unknown")
+    report.summary()
+    out = capsys.readouterr().out
+    assert "unknown expiry" in out

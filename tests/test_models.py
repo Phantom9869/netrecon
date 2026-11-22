@@ -20,7 +20,7 @@ class TestSslResult(unittest.TestCase):
     def test_defaults(self):
         r = SslResult()
         self.assertFalse(r.valid)
-        self.assertEqual(r.days_left, 0)
+        self.assertIsNone(r.days_left)
         self.assertEqual(r.san, [])
 
 

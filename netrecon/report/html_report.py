@@ -90,11 +90,16 @@ def _dns_card(r) -> str:
 
 def _ssl_card(s) -> str:
     if not s: return ""
-    days_cls = "ok" if s.days_left > 30 else ("warn" if s.days_left > 0 else "bad")
+    if s.days_left is None:
+        days_cls = "warn"
+        expiry = str(s.expiry) if s.expiry else "—"
+    else:
+        days_cls = "ok" if s.days_left > 30 else ("warn" if s.days_left > 0 else "bad")
+        expiry = f"{s.expiry}  ({s.days_left} days left)" if s.expiry else "—"
     body  = _row("Valid",    "✅ Yes" if s.valid else "❌ No", "ok" if s.valid else "bad")
     body += _row("Subject",  s.subject)
     body += _row("Issuer",   s.issuer)
-    body += _row("Expires",  f"{s.expiry}  ({s.days_left} days left)" if s.expiry else "—", days_cls)
+    body += _row("Expires",  expiry, days_cls)
     body += _row("Protocol", s.tls_version,
                  "ok" if s.tls_version in ("TLSv1.2", "TLSv1.3") else "warn")
     body += _row("Cipher",   s.cipher)

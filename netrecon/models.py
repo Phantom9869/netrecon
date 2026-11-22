@@ -25,7 +25,7 @@ class SslResult:
     subject:     str  = ""
     issuer:      str  = ""
     expiry:      datetime | None = None
-    days_left:   int  = 0
+    days_left:   int | None = None
     tls_version: str  = ""
     cipher:      str  = ""
     san:         list[str] = field(default_factory=list)
@@ -141,9 +141,12 @@ class ReconReport:
             print(f"  DNS        : {ips}  |  SPF {spf}  DMARC {dmarc}")
 
         if self.ssl:
-            icon = "✅" if self.ssl.valid and self.ssl.days_left > 30 else "⚠️ "
+            days = self.ssl.days_left
+            fresh = self.ssl.valid and days is not None and days > 30
+            icon = "✅" if fresh else "⚠️ "
+            left = "unknown expiry" if days is None else f"{days}d left"
             print(f"  SSL        : {icon} {self.ssl.tls_version}  "
-                  f"({self.ssl.days_left}d left)  issuer: {self.ssl.issuer}")
+                  f"({left})  issuer: {self.ssl.issuer}")
 
         if self.headers:
             icon = grade_icon.get(self.headers.grade[0], "❓")
