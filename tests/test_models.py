@@ -1,6 +1,6 @@
 """Tests for shared dataclasses in models.py."""
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from netrecon.models import (
     DnsResult, SslResult, HeaderResult, WhoisResult,
     PortEntry, ReconReport,
@@ -81,6 +81,8 @@ class TestReconReport(unittest.TestCase):
     def test_scanned_at_default_is_datetime(self):
         report = ReconReport(target="example.com")
         self.assertIsInstance(report.scanned_at, datetime)
+        self.assertIsNotNone(report.scanned_at.tzinfo)
+        self.assertEqual(report.scanned_at.utcoffset(), timezone.utc.utcoffset(report.scanned_at))
 
 
 if __name__ == "__main__":

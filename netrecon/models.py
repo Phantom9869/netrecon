@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 # ── DNS ───────────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ class WebExposureResult:
 @dataclass
 class ReconReport:
     target:     str
-    scanned_at: datetime = field(default_factory=datetime.now)
+    scanned_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     dns:        DnsResult    | None = None
     ssl:        SslResult    | None = None
     headers:    HeaderResult | None = None
@@ -131,7 +131,7 @@ class ReconReport:
         print(f"  {'NETRECON REPORT':^{w-4}}")
         print(f"{'─'*w}")
         print(f"  Target     : {self.target}")
-        print(f"  Scanned at : {self.scanned_at:%Y-%m-%d %H:%M:%S}")
+        print(f"  Scanned at : {self.scanned_at:%Y-%m-%d %H:%M:%S} UTC")
         print(f"{'─'*w}")
 
         if self.dns:

@@ -1,27 +1,150 @@
 """
 WHOIS lookup — registrar, dates, nameservers, expiry warning.
 """
-import whois
+import re
 from datetime import datetime, timezone
+
+import whois
+
 from ..models import WhoisResult
 
 _WARN_DAYS = 30
 _CRIT_DAYS = 7
 
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%dT%H:%M:%SZ",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%d-%b-%Y",
+    "%d-%b-%Y %H:%M:%S",
+    "%Y.%m.%d",
+    "%d.%m.%Y",
+    "%d/%m/%Y",
+    "%m/%d/%Y",
+    "%Y/%m/%d",
+    "%a %b %d %H:%M:%S %Y",
+    "%a %b %d %H:%M:%S %Z %Y",
+)
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
 
 def _first(val):
-    """Return first element if val is a list, otherwise val itself."""
-    if isinstance(val, list):
-        return val[0] if val else None
+    """Return the first useful element if val is a list, otherwise val itself."""
+    if isinstance(val, (list, tuple)):
+        for item in val:
+            if item not in (None, ""):
+                return item
+        return None
     return val
 
 
-def _to_aware(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
+def _to_aware(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
-    return dt
+    return dt.astimezone(timezone.utc)
+
+
+
+def _parse_english_dated_text(text: str) -> datetime | None:
+    """Parse day-Mon-year stamps without depending on the process locale."""
+    match = re.search(
+        r"(?i)\b(\d{1,2})[-/ ]([A-Za-z]{3})[a-z]*[-/ ](\d{4})(?:\s+(\d{2}:\d{2}:\d{2}))?",
+        text,
+    )
+    if not match:
+        return None
+    day, mon, year, time_part = match.groups()
+    month = _MONTHS.get(mon.lower())
+    if not month:
+        return None
+    hour = minute = second = 0
+    if time_part:
+        hour, minute, second = (int(part) for part in time_part.split(":"))
+    try:
+        return _to_aware(datetime(int(year), month, int(day), hour, minute, second))
+    except ValueError:
+        return None
+
+
+def parse_whois_date(val) -> datetime | None:
+    """Best-effort parse of the mixed types python-whois returns for dates."""
+    val = _first(val)
+    if val is None or val == "":
+        return None
+    if isinstance(val, datetime):
+        return _to_aware(val)
+    if not isinstance(val, str):
+        return None
+
+    text = val.strip()
+    if not text:
+        return None
+
+    # "2024-01-15T00:00:00.123456Z" or a trailing +00:00
+    iso = text.replace("Z", "+00:00") if text.endswith("Z") else text
+    try:
+        return _to_aware(datetime.fromisoformat(iso))
+    except ValueError:
+        pass
+
+    english = _parse_english_dated_text(text)
+    if english is not None:
+        return english
+
+    for fmt in _DATE_FORMATS:
+        try:
+            return _to_aware(datetime.strptime(text, fmt))
+        except ValueError:
+            continue
+    return None
+
+
+def _as_text_list(val) -> list[str]:
+    if val is None:
+        return []
+    if isinstance(val, str):
+        items = [val]
+    elif isinstance(val, (list, tuple, set)):
+        items = list(val)
+    else:
+        items = [val]
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item is None:
+            continue
+        text = str(item).strip()
+        if not text or text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        out.append(text)
+    return out
+
+
+def clean_emails(val) -> list[str]:
+    """Drop blanks, None, and values that are not email-like."""
+    emails = []
+    for item in _as_text_list(val):
+        candidate = item.strip().strip("<>").lower()
+        if _EMAIL_RE.match(candidate):
+            if candidate not in emails:
+                emails.append(candidate)
+    return emails
+
+
+def _registrar(val) -> str | None:
+    text = _first(val)
+    if text is None:
+        return None
+    name = str(text).strip()
+    return name or None
 
 
 def run(target: str) -> WhoisResult:
@@ -31,22 +154,18 @@ def run(target: str) -> WhoisResult:
     try:
         w = whois.whois(target)
 
-        result.registrar = w.registrar
-        result.created   = _to_aware(_first(w.creation_date))
-        result.expires   = _to_aware(_first(w.expiration_date))
-        result.updated   = _to_aware(_first(w.updated_date))
+        result.registrar = _registrar(getattr(w, "registrar", None))
+        result.created = parse_whois_date(getattr(w, "creation_date", None))
+        result.expires = parse_whois_date(getattr(w, "expiration_date", None))
+        result.updated = parse_whois_date(getattr(w, "updated_date", None))
 
-        # Nameservers — deduplicate and lowercase
-        raw_ns = w.name_servers or []
-        if isinstance(raw_ns, str):
-            raw_ns = [raw_ns]
-        result.nameservers = sorted({ns.lower().rstrip(".") for ns in raw_ns})
+        raw_ns = getattr(w, "name_servers", None) or []
+        result.nameservers = sorted(
+            {ns.lower().rstrip(".") for ns in _as_text_list(raw_ns)}
+        )
 
-        # Emails
-        raw_em = w.emails or []
-        result.emails = list(raw_em) if isinstance(raw_em, list) else [raw_em]
+        result.emails = clean_emails(getattr(w, "emails", None))
 
-        # Days until expiry
         if result.expires:
             result.days_until_expiry = (
                 result.expires - datetime.now(timezone.utc)
@@ -56,10 +175,12 @@ def run(target: str) -> WhoisResult:
                 result.issues.append("Domain registration has EXPIRED")
             elif result.days_until_expiry < _CRIT_DAYS:
                 result.issues.append(
-                    f"Domain expires in {result.days_until_expiry} days — renew immediately")
+                    f"Domain expires in {result.days_until_expiry} days — renew immediately"
+                )
             elif result.days_until_expiry < _WARN_DAYS:
                 result.issues.append(
-                    f"Domain expires in {result.days_until_expiry} days — renew soon")
+                    f"Domain expires in {result.days_until_expiry} days — renew soon"
+                )
 
     except Exception as e:
         result.issues.append(f"WHOIS lookup failed: {e}")
