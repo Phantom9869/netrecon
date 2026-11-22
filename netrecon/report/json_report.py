@@ -72,6 +72,8 @@ def save(report: ReconReport, path: str) -> None:
         "headers":    _headers_dict(report.headers),
         "whois":      _whois_dict(report.whois),
         "subdomains": report.subdomains,
+        "subdomain_ips": report.subdomain_ips,
+        "subdomain_takeovers": report.subdomain_takeovers,
         "ports":      [{"port": p.port, "state": p.state,
                         "service": p.service, "banner": p.banner,
                         "product": p.product, "version": p.version,

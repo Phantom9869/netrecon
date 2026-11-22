@@ -58,6 +58,14 @@ class WhoisResult:
     issues:             list[str]       = field(default_factory=list)
 
 
+# ── Subdomains ────────────────────────────────────────────────────────
+
+@dataclass
+class SubdomainResult:
+    found:      dict[str, list[str]] = field(default_factory=dict)
+    takeovers:  dict[str, str]       = field(default_factory=dict)
+
+
 # ── Ports ─────────────────────────────────────────────────────────────
 
 @dataclass
@@ -115,6 +123,8 @@ class ReconReport:
     headers:    HeaderResult | None = None
     whois:      WhoisResult  | None = None
     subdomains: list[str]           = field(default_factory=list)
+    subdomain_ips: dict[str, list[str]] = field(default_factory=dict)
+    subdomain_takeovers: dict[str, str] = field(default_factory=dict)
     ports:      list[PortEntry]     = field(default_factory=list)
     web_exposure: WebExposureResult | None = None
     errors:     dict[str, str]      = field(default_factory=dict)
@@ -159,8 +169,10 @@ class ReconReport:
             print(f"  WHOIS      : {self.whois.registrar or 'unknown'}  "
                   f"expires in {exp}")
 
-        if self.subdomains:
+        if self.subdomains or self.subdomain_takeovers:
             print(f"  Subdomains : {len(self.subdomains)} found")
+            if self.subdomain_takeovers:
+                print(f"  Takeovers  : {len(self.subdomain_takeovers)} possible")
 
         if self.open_ports:
             ports_str = ", ".join(str(p.port) for p in self.open_ports[:8])

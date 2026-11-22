@@ -16,6 +16,7 @@ from netrecon.models import (
     PortEntry,
     ReconReport,
     SslResult,
+    SubdomainResult,
     WebExposureResult,
     WebFinding,
     WebLead,
@@ -960,7 +961,7 @@ def _stub_scan_modules(monkeypatch, calls):
     monkeypatch.setattr(cli.ssl_check, "run", lambda *a, **k: calls.append("ssl") or SslResult())
     monkeypatch.setattr(cli.headers, "run", lambda *a, **k: calls.append("headers") or HeaderResult())
     monkeypatch.setattr(cli.whois_lookup, "run", lambda *a, **k: calls.append("whois") or WhoisResult())
-    monkeypatch.setattr(cli.subdomains, "run", lambda *a, **k: calls.append("subdomains") or {})
+    monkeypatch.setattr(cli.subdomains, "run", lambda *a, **k: calls.append("subdomains") or SubdomainResult())
     monkeypatch.setattr(cli.port_scan, "run", lambda *a, **k: calls.append("ports") or [])
     monkeypatch.setattr(cli.web_exposure, "run", lambda *a, **k: calls.append("web") or WebExposureResult())
 

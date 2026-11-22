@@ -162,7 +162,9 @@ def cmd_scan(args) -> None:
                 wordlist=getattr(args, "wordlist", None),
                 threads=getattr(args, "threads", 50),
             )
-            report.subdomains = sorted(found.keys())
+            report.subdomain_ips = dict(found.found)
+            report.subdomain_takeovers = dict(found.takeovers)
+            report.subdomains = sorted(set(found.found) | set(found.takeovers))
         except Exception as e:
             report.errors["subdomains"] = str(e)
 

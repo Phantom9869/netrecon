@@ -143,12 +143,22 @@ def _whois_card(w) -> str:
     return _section("📋 WHOIS", body)
 
 
-def _subdomains_card(subs: list[str]) -> str:
-    if not subs: return ""
-    rows = "".join(
-        f'<div class="row"><span class="value ok">{_e(s)}</span></div>\n' for s in sorted(subs)
-    )
+def _subdomains_card(report) -> str:
+    subs = list(report.subdomains or [])
+    takeovers = getattr(report, "subdomain_takeovers", {}) or {}
+    ips = getattr(report, "subdomain_ips", {}) or {}
+    if not subs and not takeovers:
+        return ""
     header = _row("Total found", str(len(subs)))
+    rows = ""
+    for name in sorted(set(subs) | set(takeovers)):
+        address = ", ".join(ips.get(name, []))
+        label = f"{name}" if not address else f"{name}  {address}"
+        rows += f'<div class="row"><span class="value ok">{_e(label)}</span></div>\n'
+    if takeovers:
+        header += _row("Possible takeovers", str(len(takeovers)), "bad")
+        for name, hint in sorted(takeovers.items()):
+            rows += f'<div class="issue">{_e(name)}: {_e(hint)}</div>\n'
     return _section(f"🌐 Subdomains ({len(subs)})", header + rows)
 
 
@@ -227,7 +237,7 @@ def save(report: ReconReport, path: str) -> None:
              + _ssl_card(report.ssl)
              + _headers_card(report.headers)
              + _whois_card(report.whois)
-             + _subdomains_card(report.subdomains)
+             + _subdomains_card(report)
              + _ports_card(report.ports)
              + _web_card(report.web_exposure))
 
