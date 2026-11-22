@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import whois
 
 from ..models import WhoisResult
+from ..target import normalize_host
 
 _WARN_DAYS = 30
 _CRIT_DAYS = 7
@@ -149,6 +150,7 @@ def _registrar(val) -> str | None:
 
 def run(target: str) -> WhoisResult:
     """Perform a WHOIS lookup for *target* and return a WhoisResult."""
+    target = normalize_host(target)
     result = WhoisResult()
 
     try:

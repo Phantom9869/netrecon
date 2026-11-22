@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from ..models import PortEntry
+from ..target import normalize_host
 
 # ── Profiles ──────────────────────────────────────────────────────────
 
@@ -1090,6 +1091,7 @@ def run(
     if threads < 1:
         raise ValueError("threads must be at least 1.")
 
+    target = normalize_host(target)
     port_list = _select_ports(profile, ports, start, end, top_ports)
     family, ip = _resolve(target)
 

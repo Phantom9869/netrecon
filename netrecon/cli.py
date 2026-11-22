@@ -19,6 +19,7 @@ import argparse
 import sys
 
 from .models import ReconReport
+from .target import parse_target
 from .modules import dns_enum, ssl_check, headers, whois_lookup, subdomains, port_scan, web_exposure
 from .report  import json_report, html_report
 
@@ -46,32 +47,45 @@ def _save_report(report: ReconReport, path: str, fmt: str) -> None:
 
 # ── Subcommand handlers ───────────────────────────────────────────────
 
+
+def _prepare_target(args):
+    """Replace args.target with a canonical host and return the parsed target."""
+    parsed = parse_target(args.target)
+    args.target = parsed.host
+    return parsed
+
+
 def cmd_dns(args) -> None:
+    _prepare_target(args)
     print(f"  Running DNS enumeration on {args.target}…")
     result = dns_enum.run(args.target)
     dns_enum.display(result)
 
 
 def cmd_ssl(args) -> None:
-    port = getattr(args, "port", 443)
+    parsed = _prepare_target(args)
+    port = parsed.port if parsed.port is not None else getattr(args, "port", 443)
     print(f"  Checking SSL/TLS on {args.target}:{port}…")
     result = ssl_check.run(args.target, port=port)
     ssl_check.display(result)
 
 
 def cmd_headers(args) -> None:
+    parsed = _prepare_target(args)
     print(f"  Grading HTTP headers for {args.target}…")
-    result = headers.run(args.target)
+    result = headers.run(parsed.http_url())
     headers.display(result)
 
 
 def cmd_whois(args) -> None:
+    _prepare_target(args)
     print(f"  WHOIS lookup for {args.target}…")
     result = whois_lookup.run(args.target)
     whois_lookup.display(result)
 
 
 def cmd_subdomains(args) -> None:
+    _prepare_target(args)
     found = subdomains.run(
         args.target,
         wordlist=args.wordlist,
@@ -98,6 +112,7 @@ def _want_web(args, run_all: bool) -> bool:
 
 
 def cmd_ports(args) -> None:
+    _prepare_target(args)
     ports_arg  = getattr(args, "ports",   None)
     range_arg  = getattr(args, "range",   None)
     profile    = getattr(args, "profile", None)
@@ -119,6 +134,8 @@ def cmd_ports(args) -> None:
 
 def cmd_scan(args) -> None:
     """Run all (or selected) modules and produce a unified report."""
+    raw_target = args.target
+    parsed = _prepare_target(args)
     report = ReconReport(target=args.target)
     run_all = args.all or not any([
         args.dns, args.ssl, args.headers, args.whois,
@@ -136,14 +153,15 @@ def cmd_scan(args) -> None:
     if run_all or args.ssl:
         print(f"  [2/6] SSL…")
         try:
-            report.ssl = ssl_check.run(args.target)
+            port = parsed.port if parsed.port is not None else 443
+            report.ssl = ssl_check.run(args.target, port=port)
         except Exception as e:
             report.errors["ssl"] = str(e)
 
     if run_all or args.headers:
         print(f"  [3/6] HTTP headers…")
         try:
-            report.headers = headers.run(args.target)
+            report.headers = headers.run(parsed.http_url())
         except Exception as e:
             report.errors["headers"] = str(e)
 
@@ -190,7 +208,7 @@ def cmd_scan(args) -> None:
     if want_web:
         print("  [+] Web exposure…")
         try:
-            report.web_exposure = web_exposure.run(args.target)
+            report.web_exposure = web_exposure.run(raw_target)
         except Exception as e:
             report.errors["web_exposure"] = str(e)
 

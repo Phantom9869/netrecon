@@ -8,6 +8,7 @@ import socket
 import tempfile
 from datetime import datetime, timezone
 from ..models import SslResult
+from ..target import parse_target
 
 _WEAK_PROTOCOLS = {"TLSv1", "TLSv1.1", "SSLv2", "SSLv3"}
 _EXPIRY_WARN_DAYS = 30
@@ -126,18 +127,26 @@ def run(target: str, port: int = 443) -> SslResult:
     still inspected so the report includes subject, expiry, SANs, and protocol.
     """
     result = SslResult()
+    try:
+        parsed = parse_target(target)
+    except ValueError as exc:
+        result.issues.append(str(exc))
+        return result
+    host = parsed.host
+    if parsed.port is not None:
+        port = parsed.port
     if not isinstance(port, int) or not 1 <= port <= 65535:
         result.issues.append(f"Invalid port: {port}")
         return result
 
     try:
         try:
-            with _handshake(target, port, verify=True) as ssock:
+            with _handshake(host, port, verify=True) as ssock:
                 _fill_from_socket(result, ssock)
             result.valid = True
         except ssl.SSLCertVerificationError as exc:
             try:
-                with _handshake(target, port, verify=False) as ssock:
+                with _handshake(host, port, verify=False) as ssock:
                     _fill_from_socket(result, ssock)
             except (ssl.SSLError, OSError):
                 result.valid = False

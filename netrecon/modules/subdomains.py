@@ -9,6 +9,7 @@ import dns.exception
 import dns.resolver
 
 from ..models import SubdomainResult
+from ..target import normalize_host
 
 # CNAME suffixes of services that can be claimed when the record is dangling.
 # Values are hints, not confirmation that a takeover is possible.
@@ -108,6 +109,7 @@ def run(
     flagged just because the suffix matches.
     """
     result = SubdomainResult()
+    target = normalize_host(target)
     wl_path = Path(wordlist) if wordlist else DEFAULT_WORDLIST
     if not wl_path.exists():
         raise FileNotFoundError(f"Wordlist not found: '{wl_path}'")

@@ -583,15 +583,16 @@ def test_garbage_socket_banner_cannot_inject_controls(monkeypatch):
 
 
 def test_injected_host_is_not_sent(monkeypatch):
-    _results, sock = scan(
-        monkeypatch,
-        [b"HTTP/1.0 200 OK\r\n\r\n"],
-        80,
-        target="evil.com\r\nX-Evil: 1",
-    )
-    sent = b"".join(sock.sent)
-    assert b"X-Evil" not in sent
-    assert b"\r\nHost: localhost\r\n" in sent
+    holder = install_socket(monkeypatch, [b"HTTP/1.0 200 OK\r\n\r\n"])
+    with pytest.raises(ValueError, match="invalid target"):
+        port_scan.run(
+            "evil.com\r\nX-Evil: 1",
+            ports=[80],
+            threads=1,
+            timeout=0.25,
+            quiet=True,
+        )
+    assert "sock" not in holder
 
 
 # ── CLI, console, reports ─────────────────────────────────────────────

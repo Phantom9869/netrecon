@@ -4,6 +4,7 @@ Checks for the six headers recommended by securityheaders.com and assigns A+–F
 """
 import requests
 from ..models import HeaderResult
+from ..target import parse_target
 
 # Each entry: header name → {description, weight, validator}
 SECURITY_HEADERS: dict[str, dict] = {
@@ -61,7 +62,12 @@ def _grade(score: int, max_score: int) -> str:
 def run(target: str, timeout: int = 10) -> HeaderResult:
     """Fetch *target* over HTTPS and grade its security headers."""
     result = HeaderResult(max_score=_MAX_SCORE)
-    url    = target if target.startswith("http") else f"https://{target}"
+    try:
+        url = parse_target(target).http_url()
+    except ValueError as exc:
+        result.details["error"] = str(exc)
+        result.missing = list(SECURITY_HEADERS.keys())
+        return result
 
     try:
         resp  = requests.get(

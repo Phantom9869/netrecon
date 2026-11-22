@@ -4,6 +4,7 @@ Flags common misconfigurations.
 """
 import dns.resolver
 from ..models import DnsResult
+from ..target import normalize_host
 
 _TIMEOUT  = 5
 _LIFETIME = 10
@@ -25,6 +26,7 @@ def _query(resolver: dns.resolver.Resolver, target: str, qtype: str):
 
 def run(target: str) -> DnsResult:
     """Enumerate DNS records for *target* and return a DnsResult."""
+    target = normalize_host(target)
     result   = DnsResult()
     resolver = _make_resolver()
 
