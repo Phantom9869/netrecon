@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netrecon"
+version = "1.0.0"
+description = "Modular network reconnaissance toolkit for DNS, TLS, headers, WHOIS, subdomains, ports, and web exposure."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Phantom9869" }]
+dependencies = [
+    "dnspython>=2.4",
+    "python-whois>=0.9",
+    "requests>=2.31",
+    "jinja2>=3.1",
+    "urllib3>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+netrecon = "netrecon.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["netrecon*"]
+
+[tool.setuptools.package-data]
+netrecon = ["wordlists/common.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

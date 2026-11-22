@@ -6,7 +6,9 @@ build/
 .venv/
 venv/
 env/
-*.json
-*.html
-*.txt.bak
+.pytest_cache/
 .DS_Store
+# Local scan output (do not ignore fixtures or other project JSON/HTML)
+/report.json
+/report.html
+*.txt.bak

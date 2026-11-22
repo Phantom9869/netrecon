@@ -56,3 +56,77 @@ class TestDnsEnum(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── Real run() behaviour with a mocked resolver ───────────────────────
+
+class _FakeTXT:
+    def __init__(self, *parts: str):
+        self.strings = [part.encode("utf-8") for part in parts]
+
+    def to_text(self):
+        return " ".join(f'"{part.decode("utf-8")}"' for part in self.strings)
+
+
+def _patch_resolver(monkeypatch, records):
+    """records: (name, qtype) -> list of answer objects or strings."""
+
+    def resolve(self, name, qtype):
+        key = (str(name).rstrip(".").lower(), qtype)
+        if key not in records:
+            raise Exception("NXDOMAIN")
+        return records[key]
+
+    monkeypatch.setattr("dns.resolver.Resolver.resolve", resolve)
+
+
+def test_split_txt_strings_are_joined_for_spf(monkeypatch):
+    records = {
+        ("example.com", "A"): ["192.0.2.1"],
+        ("example.com", "NS"): ["ns1.example.com.", "ns2.example.com."],
+        ("example.com", "TXT"): [
+            _FakeTXT("v=spf1 ", "include:_spf.google.com ", "~all"),
+        ],
+        ("_dmarc.example.com", "TXT"): [_FakeTXT("v=DMARC1; p=none")],
+    }
+    _patch_resolver(monkeypatch, records)
+    result = dns_enum.run("example.com")
+    assert result.spf == "v=spf1 include:_spf.google.com ~all"
+    assert result.txt == ["v=spf1 include:_spf.google.com ~all"]
+    assert result.dmarc == "v=DMARC1; p=none"
+    assert all("No SPF" not in issue for issue in result.issues)
+    assert all("No DMARC" not in issue for issue in result.issues)
+
+
+def test_multiple_spf_records_are_flagged(monkeypatch):
+    records = {
+        ("example.com", "A"): ["192.0.2.1"],
+        ("example.com", "NS"): ["ns1.example.com.", "ns2.example.com."],
+        ("example.com", "TXT"): [
+            _FakeTXT("v=spf1 include:a.example.net ~all"),
+            _FakeTXT("v=spf1 include:b.example.net ~all"),
+        ],
+        ("_dmarc.example.com", "TXT"): [_FakeTXT("v=DMARC1; p=reject")],
+    }
+    _patch_resolver(monkeypatch, records)
+    result = dns_enum.run("example.com")
+    assert result.spf == "v=spf1 include:a.example.net ~all"
+    assert any("Multiple SPF" in issue for issue in result.issues)
+
+
+def test_txt_text_falls_back_when_strings_are_missing():
+    class Quoted:
+        def to_text(self):
+            return '"v=spf1 include:example.net ~all"'
+
+    assert dns_enum.txt_text(Quoted()) == "v=spf1 include:example.net ~all"
+
+
+def test_run_still_returns_issues_when_nothing_resolves(monkeypatch):
+    _patch_resolver(monkeypatch, {})
+    result = dns_enum.run("https://Example.COM/path")
+    assert result.a == []
+    assert result.spf is None
+    assert result.dmarc is None
+    assert any("No SPF" in issue for issue in result.issues)
+    assert any("No DMARC" in issue for issue in result.issues)

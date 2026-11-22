@@ -26,7 +26,14 @@ _TAKEOVER_SIGS: dict[str, str] = {
     "readme.io": "Readme.io — project may be deleted",
 }
 
-DEFAULT_WORDLIST = Path(__file__).parent.parent.parent / "wordlists" / "common.txt"
+def _bundled_wordlist() -> Path:
+    package = Path(__file__).resolve().parent.parent / "wordlists" / "common.txt"
+    if package.is_file():
+        return package
+    return Path(__file__).resolve().parents[2] / "wordlists" / "common.txt"
+
+
+DEFAULT_WORDLIST = _bundled_wordlist()
 
 
 def _make_resolver(timeout: float = 2.0) -> dns.resolver.Resolver:

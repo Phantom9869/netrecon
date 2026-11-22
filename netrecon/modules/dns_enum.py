@@ -2,6 +2,8 @@
 DNS enumeration — A, AAAA, MX, NS, TXT, SOA, SPF, DMARC.
 Flags common misconfigurations.
 """
+import shlex
+
 import dns.resolver
 from ..models import DnsResult
 from ..target import normalize_host
@@ -24,6 +26,27 @@ def _query(resolver: dns.resolver.Resolver, target: str, qtype: str):
         return []
 
 
+def txt_text(record) -> str:
+    """Join a TXT record's character strings into one value (RFC 7208)."""
+    parts = getattr(record, "strings", None)
+    if parts:
+        chunks = []
+        for item in parts:
+            if isinstance(item, bytes):
+                chunks.append(item.decode("utf-8", "replace"))
+            else:
+                chunks.append(str(item))
+        return "".join(chunks)
+    text = record.to_text().strip()
+    # to_text() quotes each chunk: "v=spf1 " "include:example.net"
+    if text.startswith('"') and '"' in text[1:]:
+        try:
+            return "".join(shlex.split(text))
+        except ValueError:
+            return text.strip('"')
+    return text.strip('"')
+
+
 def run(target: str) -> DnsResult:
     """Enumerate DNS records for *target* and return a DnsResult."""
     target = normalize_host(target)
@@ -44,12 +67,15 @@ def run(target: str) -> DnsResult:
     for r in _query(resolver, target, "NS"):
         result.ns.append(str(r).rstrip("."))
 
-    # TXT — also extract SPF
+    # TXT — join split character-strings and extract SPF
+    spf_records = []
     for r in _query(resolver, target, "TXT"):
-        text = r.to_text().strip('"')
+        text = txt_text(r)
         result.txt.append(text)
         if text.lower().startswith("v=spf1"):
-            result.spf = text
+            spf_records.append(text)
+    if spf_records:
+        result.spf = spf_records[0]
 
     # SOA
     soa_ans = _query(resolver, target, "SOA")
@@ -58,9 +84,10 @@ def run(target: str) -> DnsResult:
 
     # DMARC — lives at _dmarc.<target>
     for r in _query(resolver, f"_dmarc.{target}", "TXT"):
-        text = r.to_text().strip('"')
-        if "v=DMARC1" in text:
+        text = txt_text(r)
+        if text.lower().startswith("v=dmarc1"):
             result.dmarc = text
+            break
 
     # ── Issues ────────────────────────────────────────────────────────
     if not result.a:
@@ -73,6 +100,8 @@ def run(target: str) -> DnsResult:
         result.issues.append("Only 1 nameserver — single point of failure")
     if not result.spf:
         result.issues.append("No SPF record — domain open to email spoofing")
+    elif len(spf_records) > 1:
+        result.issues.append("Multiple SPF records published — only one is valid")
     if not result.dmarc:
         result.issues.append("No DMARC record — no email authentication policy")
     if not result.mx:

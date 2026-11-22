@@ -25,8 +25,10 @@ A modular network reconnaissance toolkit. Profile a target domain or IP from eve
 ```bash
 git clone https://github.com/Phantom9869/netrecon.git
 cd netrecon
-pip install -r requirements.txt
+pip install -e .
 ```
+
+This installs the `netrecon` command and a default subdomain wordlist. You can still run `python -m netrecon` from a checkout after `pip install -r requirements.txt`.
 
 ---
 
