@@ -307,15 +307,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
-    _print_banner()
+def main(argv=None) -> None:
     parser = build_parser()
-    args   = parser.parse_args()
+    args = parser.parse_args(argv)
+    _print_banner()
     try:
         args.func(args)
     except KeyboardInterrupt:
-        print("\n  Interrupted.")
-        sys.exit(0)
+        print("\n  Interrupted.", file=sys.stderr)
+        sys.exit(130)
     except ValueError as e:
         print(f"\n  Error: {e}", file=sys.stderr)
         sys.exit(1)
