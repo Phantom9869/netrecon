@@ -6,9 +6,9 @@ Every value that came from the target (banners, headers, DNS, names) is
 HTML-escaped. Banners in particular are attacker-controlled.
 """
 import html
-from pathlib import Path
 from datetime import datetime
 from ..models import ReconReport
+from .io import atomic_write_text
 
 _CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -264,5 +264,5 @@ def save(report: ReconReport, path: str) -> None:
 </body>
 </html>"""
 
-    Path(path).write_text(html)
+    atomic_write_text(path, html)
     print(f"  HTML report → '{path}'")

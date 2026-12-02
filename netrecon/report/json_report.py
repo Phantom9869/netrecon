@@ -1,8 +1,8 @@
 """Export a ReconReport to JSON."""
 import json
 from datetime import datetime
-from pathlib import Path
 from ..models import ReconReport
+from .io import atomic_write_text
 
 
 def _serial(obj):
@@ -82,5 +82,5 @@ def save(report: ReconReport, path: str) -> None:
         "web_exposure": _web_dict(report.web_exposure),
         "errors": report.errors,
     }
-    Path(path).write_text(json.dumps(data, indent=2, default=_serial))
+    atomic_write_text(path, json.dumps(data, indent=2, default=_serial))
     print(f"  JSON report → '{path}'")

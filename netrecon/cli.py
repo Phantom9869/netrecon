@@ -316,6 +316,6 @@ def main(argv=None) -> None:
     except KeyboardInterrupt:
         print("\n  Interrupted.", file=sys.stderr)
         sys.exit(130)
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         print(f"\n  Error: {e}", file=sys.stderr)
         sys.exit(1)
