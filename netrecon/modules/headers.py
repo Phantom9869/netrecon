@@ -2,16 +2,31 @@
 HTTP security header grader.
 Checks for the six headers recommended by securityheaders.com and assigns A+–F.
 """
+import re
+
 import requests
 from ..models import HeaderResult
 from ..target import parse_target
+
+_HSTS_MAX_AGE = re.compile(r"(?:^|;)\s*max-age\s*=\s*\"?(\d+)\"?", re.IGNORECASE)
+
+
+def _hsts_enabled(value: str) -> bool:
+    """True if an HSTS header turns HSTS on.
+
+    RFC 6797: ``max-age=0`` tells the browser to stop treating the host as a
+    known HSTS host, so a header that only carries max-age=0 is not protection.
+    """
+    m = _HSTS_MAX_AGE.search(value)
+    return m is not None and int(m.group(1)) > 0
+
 
 # Each entry: header name → {description, weight, validator}
 SECURITY_HEADERS: dict[str, dict] = {
     "Strict-Transport-Security": {
         "desc":   "HSTS — forces HTTPS connections",
         "weight": 2,
-        "check":  lambda v: "max-age=" in v.lower(),
+        "check":  _hsts_enabled,
         "hint":   "e.g. max-age=31536000; includeSubDomains",
     },
     "Content-Security-Policy": {

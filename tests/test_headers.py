@@ -119,6 +119,21 @@ class TestHeaderGrader(unittest.TestCase):
         expected = sum(m["weight"] for m in headers.SECURITY_HEADERS.values())
         self.assertEqual(headers._MAX_SCORE, expected)
 
+    def test_hsts_max_age_zero_not_counted(self):
+        """max-age=0 switches HSTS off (RFC 6797), so it must not score."""
+        for value in ("max-age=0", "max-age=0; includeSubDomains", "MAX-AGE=0", 'max-age="0"'):
+            with patch("requests.get", return_value=self._mock_response(
+                    {"Strict-Transport-Security": value})):
+                result = headers.run("example.com")
+            self.assertNotIn("Strict-Transport-Security", result.present, value)
+            self.assertIn("Strict-Transport-Security", result.missing, value)
+            self.assertEqual(result.score, 0, value)
+
+    def test_hsts_positive_max_age_after_other_directive_counted(self):
+        with patch("requests.get", return_value=self._mock_response(
+                {"Strict-Transport-Security": "includeSubDomains; max-age=600"})):
+            result = headers.run("example.com")
+        self.assertIn("Strict-Transport-Security", result.present)
 
 if __name__ == "__main__":
     unittest.main()
