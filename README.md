@@ -10,7 +10,7 @@ A modular network reconnaissance toolkit. Profile a target domain or IP from eve
 
 | Module | What it does |
 |---|---|
-| `dns` | A/AAAA/MX/NS/TXT/SOA, SPF & DMARC validation |
+| `dns` | A/AAAA/MX/NS/TXT/SOA, SPF & DMARC checks (flags `+all`, `?all`, missing `all`, and DMARC `p=none`) |
 | `ssl` | Cert expiry, TLS version, cipher, SANs, chain |
 | `headers` | HTTP security header grader (A+ → F) |
 | `whois` | Registrar, creation/expiry dates, nameservers |

@@ -47,6 +47,28 @@ def txt_text(record) -> str:
     return text.strip('"')
 
 
+def spf_all_qualifier(spf: str) -> str | None:
+    """Return the qualifier of the SPF ``all`` mechanism, or None if absent.
+
+    ``+all`` (or a bare ``all``, which defaults to pass) lets any server send
+    mail for the domain. ``?all`` is neutral and gives receivers no guidance.
+    """
+    for term in spf.lower().split()[1:]:
+        name = term[1:] if term[:1] in "+-~?" else term
+        if name == "all":
+            return term[0] if term[:1] in "+-~?" else "+"
+    return None
+
+
+def dmarc_policy(dmarc: str) -> str | None:
+    """Return the DMARC ``p=`` policy (none, quarantine, reject), lowercased."""
+    for part in dmarc.split(";"):
+        key, sep, value = part.partition("=")
+        if sep and key.strip().lower() == "p":
+            return value.strip().lower()
+    return None
+
+
 def run(target: str) -> DnsResult:
     """Enumerate DNS records for *target* and return a DnsResult."""
     target = normalize_host(target)
@@ -102,8 +124,18 @@ def run(target: str) -> DnsResult:
         result.issues.append("No SPF record — domain open to email spoofing")
     elif len(spf_records) > 1:
         result.issues.append("Multiple SPF records published — only one is valid")
+    else:
+        qualifier = spf_all_qualifier(result.spf)
+        if qualifier == "+":
+            result.issues.append("SPF ends in +all — any server is allowed to send mail for this domain")
+        elif qualifier == "?":
+            result.issues.append("SPF ends in ?all — neutral, receivers treat it like no SPF")
+        elif qualifier is None and "redirect=" not in result.spf.lower():
+            result.issues.append("SPF has no 'all' mechanism — unmatched senders get a neutral result")
     if not result.dmarc:
         result.issues.append("No DMARC record — no email authentication policy")
+    elif dmarc_policy(result.dmarc) == "none":
+        result.issues.append("DMARC policy is p=none — failures are only reported, not quarantined or rejected")
     if not result.mx:
         result.issues.append("No MX records — domain cannot receive email")
 

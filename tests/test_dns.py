@@ -1,5 +1,6 @@
 """Tests for dns_enum module."""
 import unittest
+import pytest
 from unittest.mock import patch, MagicMock
 from netrecon.modules import dns_enum
 from netrecon.models import DnsResult
@@ -130,3 +131,71 @@ def test_run_still_returns_issues_when_nothing_resolves(monkeypatch):
     assert result.dmarc is None
     assert any("No SPF" in issue for issue in result.issues)
     assert any("No DMARC" in issue for issue in result.issues)
+
+
+def _mail_records(spf=None, dmarc=None):
+    records = {
+        ("example.com", "A"): ["192.0.2.1"],
+        ("example.com", "NS"): ["ns1.example.com.", "ns2.example.com."],
+        ("example.com", "TXT"): [_FakeTXT(spf)] if spf else [],
+    }
+    if dmarc:
+        records[("_dmarc.example.com", "TXT")] = [_FakeTXT(dmarc)]
+    return records
+
+
+@pytest.mark.parametrize("spf", [
+    "v=spf1 include:_spf.example.net +all",
+    "v=spf1 mx all",
+    "v=spf1 +ALL",
+])
+def test_spf_plus_all_is_flagged(monkeypatch, spf):
+    _patch_resolver(monkeypatch, _mail_records(spf=spf))
+    result = dns_enum.run("example.com")
+    assert any("+all" in issue for issue in result.issues)
+
+
+def test_spf_neutral_all_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _mail_records(spf="v=spf1 mx ?all"))
+    result = dns_enum.run("example.com")
+    assert any("?all" in issue for issue in result.issues)
+
+
+def test_spf_without_all_or_redirect_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _mail_records(spf="v=spf1 mx include:_spf.example.net"))
+    result = dns_enum.run("example.com")
+    assert any("no 'all' mechanism" in issue for issue in result.issues)
+
+
+@pytest.mark.parametrize("spf", [
+    "v=spf1 include:_spf.example.net -all",
+    "v=spf1 include:_spf.example.net ~all",
+    "v=spf1 redirect=_spf.example.net",
+    "v=spf1 mx ~all exp=explain.example.net",
+])
+def test_spf_with_restrictive_policy_is_not_flagged(monkeypatch, spf):
+    _patch_resolver(monkeypatch, _mail_records(spf=spf))
+    result = dns_enum.run("example.com")
+    assert all("all" not in issue or "Multiple" in issue for issue in result.issues)
+
+
+def test_dmarc_policy_none_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _mail_records(
+        spf="v=spf1 -all", dmarc="v=DMARC1; p=none; rua=mailto:dmarc@example.com"))
+    result = dns_enum.run("example.com")
+    assert any("p=none" in issue for issue in result.issues)
+
+
+@pytest.mark.parametrize("dmarc", ["v=DMARC1; p=reject", "v=DMARC1; p=quarantine; pct=100", "v=DMARC1; sp=none; p=reject"])
+def test_enforcing_dmarc_policy_is_not_flagged(monkeypatch, dmarc):
+    _patch_resolver(monkeypatch, _mail_records(spf="v=spf1 -all", dmarc=dmarc))
+    result = dns_enum.run("example.com")
+    assert all("p=none" not in issue for issue in result.issues)
+
+
+def test_policy_helpers():
+    assert dns_enum.spf_all_qualifier("v=spf1 -all") == "-"
+    assert dns_enum.spf_all_qualifier("v=spf1 all") == "+"
+    assert dns_enum.spf_all_qualifier("v=spf1 mx") is None
+    assert dns_enum.dmarc_policy("v=DMARC1; P=None") == "none"
+    assert dns_enum.dmarc_policy("v=DMARC1") is None
