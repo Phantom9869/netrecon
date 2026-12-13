@@ -137,3 +137,32 @@ class TestHeaderGrader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReferrerPolicy(unittest.TestCase):
+    def _run(self, value):
+        mock_resp = MagicMock()
+        mock_resp.headers = {"Referrer-Policy": value}
+        with patch("requests.get", return_value=mock_resp):
+            return headers.run("example.com")
+
+    def test_unsafe_url_does_not_score(self):
+        for value in ("unsafe-url", "UNSAFE-URL", " unsafe-url ",
+                      "no-referrer, unsafe-url"):
+            result = self._run(value)
+            self.assertNotIn("Referrer-Policy", result.present, value)
+            self.assertIn("Referrer-Policy", result.missing, value)
+            self.assertEqual(result.score, 0, value)
+
+    def test_fallback_list_ending_in_safe_policy_scores(self):
+        for value in ("unsafe-url, strict-origin-when-cross-origin",
+                      "no-referrer", "same-origin",
+                      "strict-origin, made-up-token"):
+            result = self._run(value)
+            self.assertIn("Referrer-Policy", result.present, value)
+            self.assertEqual(result.score, 1, value)
+
+    def test_unrecognised_policy_does_not_score(self):
+        result = self._run("totally-made-up")
+        self.assertNotIn("Referrer-Policy", result.present)
+        self.assertIn("Referrer-Policy", result.missing)

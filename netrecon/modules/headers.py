@@ -21,6 +21,30 @@ def _hsts_enabled(value: str) -> bool:
     return m is not None and int(m.group(1)) > 0
 
 
+_REFERRER_POLICIES = {
+    "no-referrer", "no-referrer-when-downgrade", "origin",
+    "origin-when-cross-origin", "same-origin", "strict-origin",
+    "strict-origin-when-cross-origin", "unsafe-url",
+}
+
+
+def _referrer_policy_protects(value: str) -> bool:
+    """True if a Referrer-Policy header actually limits the Referer.
+
+    A comma-separated list is a fallback chain, and the browser uses the last
+    token it recognises. ``unsafe-url`` sends the full URL, path and query
+    included, to every destination, even on an HTTPS to HTTP downgrade, so it
+    gives no protection. A header with no recognised token is ignored by the
+    browser and leaves the default policy in place.
+    """
+    effective = None
+    for token in value.split(","):
+        token = token.strip().lower()
+        if token in _REFERRER_POLICIES:
+            effective = token
+    return effective not in (None, "unsafe-url")
+
+
 # Each entry: header name → {description, weight, validator}
 SECURITY_HEADERS: dict[str, dict] = {
     "Strict-Transport-Security": {
@@ -50,8 +74,8 @@ SECURITY_HEADERS: dict[str, dict] = {
     "Referrer-Policy": {
         "desc":   "Controls referrer information leakage",
         "weight": 1,
-        "check":  lambda v: len(v) > 0,
-        "hint":   "e.g. no-referrer-when-downgrade",
+        "check":  _referrer_policy_protects,
+        "hint":   "e.g. strict-origin-when-cross-origin (not unsafe-url)",
     },
     "Permissions-Policy": {
         "desc":   "Restricts browser feature access",
