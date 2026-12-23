@@ -84,8 +84,40 @@ def _fill_from_socket(result: SslResult, ssock: ssl.SSLSocket) -> None:
     ]
 
 
+# Substrings of cipher-suite names that mark a broken or obsolete cipher.
+# Matched case-insensitively against both the OpenSSL name (ECDHE-RSA-RC4-SHA)
+# and the IANA name (TLS_RSA_WITH_RC4_128_SHA).
+_WEAK_CIPHER_MARKERS = (
+    ("NULL", "no encryption"),
+    ("EXPORT", "export-grade encryption"),
+    ("anon", "no server authentication"),
+    ("RC4", "RC4 is broken"),
+    ("DES", "DES and 3DES are obsolete"),
+    ("MD5", "MD5 integrity check"),
+)
+
+
+def weak_cipher_reason(cipher: str) -> str | None:
+    """Return why *cipher* is weak, or None if it is not a known weak suite."""
+    if not cipher:
+        return None
+    upper = cipher.upper()
+    # OpenSSL names anonymous suites ADH-... or AECDH-..., without "anon".
+    if upper.startswith(("ADH-", "AECDH-")):
+        return "no server authentication"
+    for marker, reason in _WEAK_CIPHER_MARKERS:
+        if marker.upper() in upper:
+            return reason
+    return None
+
+
 def add_quality_issues(result: SslResult) -> None:
-    """Flag weak protocols, expiry problems, and missing SANs."""
+    """Flag weak protocols, weak ciphers, expiry problems, and missing SANs."""
+    reason = weak_cipher_reason(result.cipher)
+    if reason is not None:
+        result.issues.append(
+            f"Weak cipher suite negotiated: {result.cipher} ({reason})"
+        )
     if result.tls_version in _WEAK_PROTOCOLS:
         result.issues.append(
             f"Weak protocol in use: {result.tls_version} — upgrade to TLS 1.2+"

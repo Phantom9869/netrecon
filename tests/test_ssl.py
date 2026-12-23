@@ -195,3 +195,73 @@ def test_summary_does_not_crash_when_expiry_is_unknown(capsys):
     report.summary()
     out = capsys.readouterr().out
     assert "unknown expiry" in out
+
+
+WEAK_CIPHERS = [
+    "ECDHE-RSA-RC4-SHA",
+    "TLS_RSA_WITH_RC4_128_SHA",
+    "DES-CBC3-SHA",
+    "EDH-RSA-DES-CBC-SHA",
+    "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+    "NULL-SHA",
+    "ECDHE-RSA-NULL-SHA",
+    "EXP-RC4-MD5",
+    "EXP-DES-CBC-SHA",
+    "ADH-AES256-SHA",
+]
+
+
+def _cipher_issues(result):
+    return [issue for issue in result.issues if "Weak cipher" in issue]
+
+
+def test_weak_ciphers_are_flagged_by_name():
+    for cipher in WEAK_CIPHERS[:8]:
+        assert ssl_check.weak_cipher_reason(cipher) is not None, cipher
+    assert ssl_check.weak_cipher_reason("ADH-AES256-GCM-SHA384") == "no server authentication"
+
+
+def test_rc4_cipher_adds_an_issue_to_the_result():
+    result = _run_with_socket(_fake_ssock(_cert_dict(), cipher="ECDHE-RSA-RC4-SHA"))
+    issues = _cipher_issues(result)
+    assert len(issues) == 1
+    assert "ECDHE-RSA-RC4-SHA" in issues[0]
+    assert "RC4" in issues[0]
+
+
+def test_3des_cipher_adds_an_issue_to_the_result():
+    result = _run_with_socket(
+        _fake_ssock(_cert_dict(), version="TLSv1.2", cipher="ECDHE-RSA-DES-CBC3-SHA")
+    )
+    assert len(_cipher_issues(result)) == 1
+
+
+def test_modern_ciphers_are_not_flagged():
+    for cipher in (
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "ECDHE-RSA-AES128-GCM-SHA256",
+        "ECDHE-ECDSA-AES256-GCM-SHA384",
+        "TLS_AES_128_GCM_SHA256",
+    ):
+        assert ssl_check.weak_cipher_reason(cipher) is None, cipher
+        result = _run_with_socket(_fake_ssock(_cert_dict(), cipher=cipher))
+        assert _cipher_issues(result) == []
+
+
+def test_missing_cipher_name_is_not_flagged():
+    assert ssl_check.weak_cipher_reason("") is None
+
+
+def test_anonymous_aecdh_cipher_is_flagged():
+    assert ssl_check.weak_cipher_reason("AECDH-AES128-SHA") == "no server authentication"
+
+
+def test_weak_cipher_is_flagged_even_when_verification_fails():
+    import ssl
+
+    err = ssl.SSLCertVerificationError("certificate verify failed: self-signed certificate")
+    result = _run_with_socket(
+        _fake_ssock(_cert_dict(), cipher="RC4-SHA"), verify_error=err
+    )
+    assert len(_cipher_issues(result)) == 1
