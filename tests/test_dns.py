@@ -199,3 +199,74 @@ def test_policy_helpers():
     assert dns_enum.spf_all_qualifier("v=spf1 mx") is None
     assert dns_enum.dmarc_policy("v=DMARC1; P=None") == "none"
     assert dns_enum.dmarc_policy("v=DMARC1") is None
+
+
+# ── Null MX (RFC 7505) ────────────────────────────────────────────────
+
+class _FakeMX:
+    def __init__(self, preference, exchange):
+        self.preference = preference
+        self.exchange = exchange
+
+
+def _mx_records(mx):
+    records = _mail_records(spf="v=spf1 -all", dmarc="v=DMARC1; p=reject")
+    records[("example.com", "AAAA")] = ["2001:db8::1"]
+    records[("example.com", "MX")] = mx
+    return records
+
+
+def test_null_mx_helpers():
+    assert dns_enum.is_null_mx(["0 ."])
+    assert dns_enum.is_null_mx(["10 ."])
+    assert not dns_enum.is_null_mx([])
+    assert not dns_enum.is_null_mx(["10 mail.example.com."])
+    assert not dns_enum.is_null_mx(["0 .", "10 mail.example.com."])
+    assert dns_enum.has_null_mx_conflict(["0 .", "10 mail.example.com."])
+    assert not dns_enum.has_null_mx_conflict(["0 ."])
+    assert not dns_enum.has_null_mx_conflict(["10 mail.example.com.", "20 backup.example.com."])
+
+
+def test_null_mx_is_not_reported_as_missing(monkeypatch):
+    _patch_resolver(monkeypatch, _mx_records([_FakeMX(0, ".")]))
+    result = dns_enum.run("example.com")
+    assert result.mx == ["0 ."]
+    assert all("No MX" not in issue for issue in result.issues)
+    assert all("Null MX" not in issue for issue in result.issues)
+
+
+def test_null_mx_display_explains_no_mail(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _mx_records([_FakeMX(0, ".")]))
+    dns_enum.display(dns_enum.run("example.com"))
+    out = capsys.readouterr().out
+    assert "null MX: the domain declares that it accepts no mail" in out
+    assert "{'':6}" not in out
+
+
+def test_regular_mx_display_has_no_null_note(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _mx_records([_FakeMX(10, "mail.example.com.")]))
+    dns_enum.display(dns_enum.run("example.com"))
+    assert "null MX" not in capsys.readouterr().out
+
+
+def test_null_mx_with_other_mx_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _mx_records([
+        _FakeMX(0, "."), _FakeMX(10, "mail.example.com."),
+    ]))
+    result = dns_enum.run("example.com")
+    assert any("Null MX published alongside" in issue for issue in result.issues)
+
+
+def test_missing_mx_is_still_reported(monkeypatch):
+    _patch_resolver(monkeypatch, _mx_records([]))
+    # An empty answer list is treated like no records.
+    result = dns_enum.run("example.com")
+    assert any("No MX records" in issue for issue in result.issues)
+
+
+def test_regular_mx_records_are_not_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _mx_records([
+        _FakeMX(10, "mail.example.com."), _FakeMX(20, "backup.example.com."),
+    ]))
+    result = dns_enum.run("example.com")
+    assert all("MX" not in issue for issue in result.issues)

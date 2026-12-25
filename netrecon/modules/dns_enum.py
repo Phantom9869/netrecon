@@ -69,6 +69,27 @@ def dmarc_policy(dmarc: str) -> str | None:
     return None
 
 
+def _mx_exchange(entry: str) -> str:
+    """Return the exchange host from a stored ``"<preference> <exchange>"`` MX entry."""
+    parts = entry.split(None, 1)
+    return parts[1].strip() if len(parts) == 2 else ""
+
+
+def is_null_mx(mx: list[str]) -> bool:
+    """True if *mx* is a single RFC 7505 null MX record (``0 .``).
+
+    A null MX tells senders that the domain accepts no mail at all, so it is
+    a deliberate choice rather than a missing record.
+    """
+    return len(mx) == 1 and _mx_exchange(mx[0]) == "."
+
+
+def has_null_mx_conflict(mx: list[str]) -> bool:
+    """True if a null MX is published alongside other MX records (RFC 7505 violation)."""
+    nulls = [entry for entry in mx if _mx_exchange(entry) == "."]
+    return bool(nulls) and len(mx) > 1
+
+
 def run(target: str) -> DnsResult:
     """Enumerate DNS records for *target* and return a DnsResult."""
     target = normalize_host(target)
@@ -138,6 +159,10 @@ def run(target: str) -> DnsResult:
         result.issues.append("DMARC policy is p=none — failures are only reported, not quarantined or rejected")
     if not result.mx:
         result.issues.append("No MX records — domain cannot receive email")
+    elif has_null_mx_conflict(result.mx):
+        result.issues.append(
+            "Null MX published alongside other MX records — RFC 7505 allows only the null MX"
+        )
 
     return result
 
@@ -150,6 +175,8 @@ def display(result: DnsResult) -> None:
     _section("A",     result.a)
     _section("AAAA",  result.aaaa)
     _section("MX",    result.mx)
+    if is_null_mx(result.mx):
+        print(f"  {'':6}  (null MX: the domain declares that it accepts no mail)")
     _section("NS",    result.ns)
     _section("TXT",   result.txt)
     if result.soa:
