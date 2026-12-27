@@ -270,3 +270,85 @@ def test_regular_mx_records_are_not_flagged(monkeypatch):
     ]))
     result = dns_enum.run("example.com")
     assert all("MX" not in issue for issue in result.issues)
+
+
+class _FakeCAA:
+    def __init__(self, flags, tag, value):
+        self.flags = flags
+        self.tag = tag
+        self.value = value
+
+
+def _caa_records(caa_by_name):
+    records = _mail_records(spf="v=spf1 -all", dmarc="v=DMARC1; p=reject")
+    for name, answers in caa_by_name.items():
+        records[(name, "CAA")] = answers
+    return records
+
+
+def test_format_caa_from_fields_and_text():
+    assert dns_enum.format_caa(_FakeCAA(0, b"issue", b"letsencrypt.org")) == '0 issue "letsencrypt.org"'
+    assert dns_enum.format_caa(_FakeCAA(128, "issuewild", "example.net")) == '128 issuewild "example.net"'
+    assert dns_enum.format_caa('0 issue "ca.example"') == '0 issue "ca.example"'
+
+
+def test_caa_on_the_domain_is_reported(monkeypatch):
+    _patch_resolver(monkeypatch, _caa_records({
+        "example.com": [_FakeCAA(0, b"issue", b"letsencrypt.org")],
+    }))
+    result = dns_enum.run("example.com")
+    assert result.caa == ['0 issue "letsencrypt.org"']
+    assert result.caa_source == "example.com"
+    assert all("No CAA" not in issue for issue in result.issues)
+
+
+def test_caa_is_inherited_from_parent_domain(monkeypatch):
+    _patch_resolver(monkeypatch, _caa_records({
+        "example.com": [_FakeCAA(0, b"issue", b"ca.example")],
+    }))
+    result = dns_enum.run("api.staging.example.com")
+    assert result.caa == ['0 issue "ca.example"']
+    assert result.caa_source == "example.com"
+
+
+def test_own_caa_takes_precedence_over_parent(monkeypatch):
+    _patch_resolver(monkeypatch, _caa_records({
+        "dev.example.com": [_FakeCAA(0, b"issue", b";")],
+        "example.com": [_FakeCAA(0, b"issue", b"ca.example")],
+    }))
+    result = dns_enum.run("dev.example.com")
+    assert result.caa == ['0 issue ";"']
+    assert result.caa_source == "dev.example.com"
+
+
+def test_missing_caa_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _caa_records({}))
+    result = dns_enum.run("example.com")
+    assert result.caa == []
+    assert result.caa_source is None
+    assert any("No CAA records" in issue for issue in result.issues)
+
+
+def test_caa_display_shows_inherited_source(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _caa_records({
+        "example.com": [_FakeCAA(0, b"issue", b"ca.example")],
+    }))
+    dns_enum.display(dns_enum.run("www.example.com"))
+    out = capsys.readouterr().out
+    assert 'CAA   : ✅ 0 issue "ca.example"  (inherited from example.com)' in out
+
+
+def test_caa_display_without_records(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _caa_records({}))
+    dns_enum.display(dns_enum.run("example.com"))
+    assert "CAA   : ❌ not found" in capsys.readouterr().out
+
+
+def test_caa_in_json_report(monkeypatch):
+    from netrecon.report.json_report import _dns_dict
+    _patch_resolver(monkeypatch, _caa_records({
+        "example.com": [_FakeCAA(0, b"iodef", b"mailto:security@example.com")],
+    }))
+    data = _dns_dict(dns_enum.run("example.com"))
+    assert data["caa"] == ['0 iodef "mailto:security@example.com"']
+    assert data["caa_source"] == "example.com"

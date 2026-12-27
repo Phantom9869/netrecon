@@ -1,5 +1,5 @@
 """
-DNS enumeration — A, AAAA, MX, NS, TXT, SOA, SPF, DMARC.
+DNS enumeration — A, AAAA, MX, NS, TXT, SOA, SPF, DMARC, CAA.
 Flags common misconfigurations.
 """
 import shlex
@@ -90,6 +90,36 @@ def has_null_mx_conflict(mx: list[str]) -> bool:
     return bool(nulls) and len(mx) > 1
 
 
+def format_caa(record) -> str:
+    """Render a CAA record as flags tag "value" (RFC 8659)."""
+    flags = getattr(record, "flags", None)
+    tag = getattr(record, "tag", None)
+    value = getattr(record, "value", None)
+    if flags is None or tag is None or value is None:
+        return str(record)
+    if isinstance(tag, bytes):
+        tag = tag.decode("ascii", "replace")
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
+    return f'{flags} {tag} "{value}"'
+
+
+def caa_lookup(resolver, target: str) -> tuple:
+    """Find the CAA records that apply to *target*.
+
+    RFC 8659: when a name has no CAA records, the records of its parent
+    domain apply. Walk up the labels, stopping at the top-level domain,
+    and return the name the records came from plus the formatted records.
+    """
+    labels = target.rstrip(".").split(".")
+    for start in range(max(len(labels) - 1, 1)):
+        name = ".".join(labels[start:])
+        answers = list(_query(resolver, name, "CAA"))
+        if answers:
+            return name, [format_caa(r) for r in answers]
+    return None, []
+
+
 def run(target: str) -> DnsResult:
     """Enumerate DNS records for *target* and return a DnsResult."""
     target = normalize_host(target)
@@ -132,6 +162,10 @@ def run(target: str) -> DnsResult:
             result.dmarc = text
             break
 
+    # CAA — may be inherited from a parent domain
+    result.caa_host = target.rstrip(".").lower()
+    result.caa_source, result.caa = caa_lookup(resolver, target)
+
     # ── Issues ────────────────────────────────────────────────────────
     if not result.a:
         result.issues.append("No A records — domain may not resolve")
@@ -163,6 +197,10 @@ def run(target: str) -> DnsResult:
         result.issues.append(
             "Null MX published alongside other MX records — RFC 7505 allows only the null MX"
         )
+    if not result.caa:
+        result.issues.append(
+            "No CAA records — any certificate authority may issue certificates for this domain"
+        )
 
     return result
 
@@ -189,6 +227,13 @@ def display(result: DnsResult) -> None:
         print(f"  DMARC : ✅ {result.dmarc}")
     else:
         print("  DMARC : ❌ not found")
+    if result.caa:
+        note = ""
+        if result.caa_source and result.caa_source != result.caa_host:
+            note = f"  (inherited from {result.caa_source})"
+        print(f"  CAA   : ✅ {'; '.join(result.caa)}{note}")
+    else:
+        print("  CAA   : ❌ not found")
     if result.issues:
         print(f"\n  ⚠️  Issues:")
         for issue in result.issues:

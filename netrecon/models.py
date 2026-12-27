@@ -14,6 +14,9 @@ class DnsResult:
     soa:    str | None = None
     spf:    str | None = None
     dmarc:  str | None = None
+    caa:    list[str] = field(default_factory=list)
+    caa_source: str | None = None
+    caa_host: str | None = None
     issues: list[str] = field(default_factory=list)
 
 

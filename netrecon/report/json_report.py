@@ -14,7 +14,7 @@ def _serial(obj):
 def _dns_dict(d):
     if not d: return None
     return {"a": d.a, "aaaa": d.aaaa, "mx": d.mx, "ns": d.ns, "txt": d.txt,
-            "soa": d.soa, "spf": d.spf, "dmarc": d.dmarc, "issues": d.issues}
+            "soa": d.soa, "spf": d.spf, "dmarc": d.dmarc, "caa": d.caa, "caa_source": d.caa_source, "issues": d.issues}
 
 
 def _ssl_dict(s):
