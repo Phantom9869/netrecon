@@ -265,3 +265,75 @@ def test_weak_cipher_is_flagged_even_when_verification_fails():
         _fake_ssock(_cert_dict(), cipher="RC4-SHA"), verify_error=err
     )
     assert len(_cipher_issues(result)) == 1
+
+
+def _cert_with_lifetime(lifetime_days, days_left=90):
+    cert = _cert_dict(days_left=days_left)
+    expiry = datetime.now(timezone.utc) + timedelta(days=days_left)
+    start = expiry - timedelta(days=lifetime_days)
+    cert["notBefore"] = start.strftime("%b %d %H:%M:%S %Y GMT")
+    return cert
+
+
+def _lifetime_issues(result):
+    return [i for i in result.issues if "browsers reject publicly" in i]
+
+
+def test_certificate_valid_for_more_than_398_days_is_flagged():
+    result = _run_with_socket(_fake_ssock(_cert_with_lifetime(825)))
+    assert result.validity_days == 825
+    found = _lifetime_issues(result)
+    assert len(found) == 1
+    assert "825 days" in found[0]
+
+
+def test_certificate_valid_for_398_days_is_not_flagged():
+    result = _run_with_socket(_fake_ssock(_cert_with_lifetime(398)))
+    assert result.validity_days == 398
+    assert _lifetime_issues(result) == []
+
+
+def test_certificate_valid_for_399_days_is_flagged():
+    result = _run_with_socket(_fake_ssock(_cert_with_lifetime(399)))
+    assert len(_lifetime_issues(result)) == 1
+
+
+def test_short_lived_certificate_is_not_flagged():
+    result = _run_with_socket(_fake_ssock(_cert_with_lifetime(90, days_left=60)))
+    assert result.validity_days == 90
+    assert _lifetime_issues(result) == []
+
+
+def test_missing_not_before_leaves_lifetime_unknown():
+    result = _run_with_socket(_fake_ssock(_cert_dict(days_left=90)))
+    assert result.validity_days is None
+    assert _lifetime_issues(result) == []
+
+
+def test_unparseable_not_before_leaves_lifetime_unknown():
+    cert = _cert_dict(days_left=90)
+    cert["notBefore"] = "not a date"
+    result = _run_with_socket(_fake_ssock(cert))
+    assert result.validity_days is None
+    assert _lifetime_issues(result) == []
+
+
+def test_long_lifetime_is_flagged_even_when_verification_fails():
+    import ssl as stdlib_ssl
+
+    err = stdlib_ssl.SSLCertVerificationError("self signed certificate")
+    result = _run_with_socket(
+        _fake_ssock(_cert_with_lifetime(3650)), verify_error=err
+    )
+    assert result.valid is False
+    assert len(_lifetime_issues(result)) == 1
+
+
+def test_json_report_includes_validity_days():
+    import json
+
+    from netrecon.report.json_report import _ssl_dict
+
+    result = _run_with_socket(_fake_ssock(_cert_with_lifetime(825)))
+    data = json.loads(json.dumps(_ssl_dict(result)))
+    assert data["validity_days"] == 825

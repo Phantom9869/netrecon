@@ -13,6 +13,8 @@ from ..target import parse_target
 _WEAK_PROTOCOLS = {"TLSv1", "TLSv1.1", "SSLv2", "SSLv3"}
 _EXPIRY_WARN_DAYS = 30
 _EXPIRY_CRIT_DAYS = 14
+# CA/Browser Forum limit for publicly trusted TLS certificates since 2020-09-01.
+_MAX_PUBLIC_VALIDITY_DAYS = 398
 _CONNECT_TIMEOUT = 10
 
 
@@ -83,6 +85,10 @@ def _fill_from_socket(result: SslResult, ssock: ssl.SSLSocket) -> None:
         val for kind, val in cert.get("subjectAltName", []) if kind == "DNS"
     ]
 
+    not_before = _parse_cert_time(cert.get("notBefore", "") or "")
+    if not_before is not None and result.expiry is not None:
+        result.validity_days = (result.expiry - not_before).days
+
 
 # Substrings of cipher-suite names that mark a broken or obsolete cipher.
 # Matched case-insensitively against both the OpenSSL name (ECDHE-RSA-RC4-SHA)
@@ -136,6 +142,12 @@ def add_quality_issues(result: SslResult) -> None:
     if not result.san:
         result.issues.append(
             "No Subject Alternative Names (SANs) — may cause browser errors"
+        )
+    lifetime = result.validity_days
+    if lifetime is not None and lifetime > _MAX_PUBLIC_VALIDITY_DAYS:
+        result.issues.append(
+            f"Certificate is valid for {lifetime} days — browsers reject publicly "
+            f"trusted certificates valid for more than {_MAX_PUBLIC_VALIDITY_DAYS} days"
         )
 
 

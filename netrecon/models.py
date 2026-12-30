@@ -29,6 +29,7 @@ class SslResult:
     issuer:      str  = ""
     expiry:      datetime | None = None
     days_left:   int | None = None
+    validity_days: int | None = None
     tls_version: str  = ""
     cipher:      str  = ""
     san:         list[str] = field(default_factory=list)

@@ -21,7 +21,7 @@ def _ssl_dict(s):
     if not s: return None
     return {"valid": s.valid, "subject": s.subject, "issuer": s.issuer,
             "expiry": s.expiry.isoformat() if s.expiry else None,
-            "days_left": s.days_left, "tls_version": s.tls_version,
+            "days_left": s.days_left, "validity_days": s.validity_days, "tls_version": s.tls_version,
             "cipher": s.cipher, "san": s.san, "issues": s.issues}
 
 
