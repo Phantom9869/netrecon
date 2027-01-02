@@ -87,6 +87,8 @@ def _dns_card(r) -> str:
     if r.caa and r.caa_source:
         caa_text += f" (from {_e(r.caa_source)})"
     body += _row("CAA",       caa_text or "❌ not found", "" if r.caa else "bad", raw=True)
+    ds_text = "; ".join(_e(item) for item in r.ds)
+    body += _row("DS (DNSSEC)", ds_text or "❌ not found", "" if r.ds else "bad", raw=True)
     for issue in r.issues:
         body += f'<div class="issue">{_e(issue)}</div>\n'
     return _section("🔍 DNS", body)

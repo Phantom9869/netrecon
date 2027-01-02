@@ -352,3 +352,72 @@ def test_caa_in_json_report(monkeypatch):
     data = _dns_dict(dns_enum.run("example.com"))
     assert data["caa"] == ['0 iodef "mailto:security@example.com"']
     assert data["caa_source"] == "example.com"
+
+
+# ── DS records (DNSSEC) ──────────────────────────────────────────────
+
+class _FakeDS:
+    def __init__(self, key_tag, algorithm, digest_type, digest):
+        self.key_tag = key_tag
+        self.algorithm = algorithm
+        self.digest_type = digest_type
+        self.digest = digest
+
+
+def _ds_records(ds=None):
+    records = _caa_records({"example.com": [_FakeCAA(0, b"issue", b"letsencrypt.org")]})
+    if ds is not None:
+        records[("example.com", "DS")] = ds
+    return records
+
+
+def test_format_ds_from_fields_and_text():
+    assert dns_enum.format_ds(_FakeDS(12345, 13, 2, bytes.fromhex("abcd"))) == "12345 13 2 ABCD"
+    assert dns_enum.format_ds("31589 8 1 AABB") == "31589 8 1 AABB"
+
+
+def test_ds_records_are_reported(monkeypatch):
+    _patch_resolver(monkeypatch, _ds_records([_FakeDS(12345, 13, 2, bytes.fromhex("abcd"))]))
+    result = dns_enum.run("example.com")
+    assert result.ds == ["12345 13 2 ABCD"]
+    assert all("DNSSEC" not in issue for issue in result.issues)
+
+
+def test_missing_ds_is_flagged(monkeypatch):
+    _patch_resolver(monkeypatch, _ds_records())
+    result = dns_enum.run("example.com")
+    assert result.ds == []
+    assert any("not signed with DNSSEC" in issue for issue in result.issues)
+
+
+def test_ds_display_shows_records(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _ds_records([_FakeDS(12345, 13, 2, bytes.fromhex("abcd"))]))
+    dns_enum.display(dns_enum.run("example.com"))
+    out = capsys.readouterr().out
+    assert "DS    : ✅ 12345 13 2 ABCD" in out
+    assert "Issues:" not in out or "DNSSEC" not in out.split("Issues:")[1]
+
+
+def test_ds_display_without_records(monkeypatch, capsys):
+    _patch_resolver(monkeypatch, _ds_records())
+    dns_enum.display(dns_enum.run("example.com"))
+    assert "DS    : ❌ not found (not signed with DNSSEC)" in capsys.readouterr().out
+
+
+def test_ds_in_json_report(monkeypatch):
+    from netrecon.report.json_report import _dns_dict
+    _patch_resolver(monkeypatch, _ds_records([_FakeDS(31589, 8, 1, bytes.fromhex("aabb"))]))
+    assert _dns_dict(dns_enum.run("example.com"))["ds"] == ["31589 8 1 AABB"]
+    _patch_resolver(monkeypatch, _ds_records())
+    assert _dns_dict(dns_enum.run("example.com"))["ds"] == []
+
+
+def test_ds_in_html_report_is_escaped(monkeypatch):
+    from netrecon.report.html_report import _dns_card
+    _patch_resolver(monkeypatch, _ds_records(["1 8 2 <b>x</b>"]))
+    html = _dns_card(dns_enum.run("example.com"))
+    assert "DS (DNSSEC)" in html
+    assert "<b>x</b>" not in html
+    assert "&lt;b&gt;x&lt;/b&gt;" in html
+    _patch_resolver(monkeypatch, _ds_records())
+    assert "not found" in _dns_card(dns_enum.run("example.com")).split("DS (DNSSEC)")[1]

@@ -1,5 +1,5 @@
 """
-DNS enumeration — A, AAAA, MX, NS, TXT, SOA, SPF, DMARC, CAA.
+DNS enumeration — A, AAAA, MX, NS, TXT, SOA, SPF, DMARC, CAA, DS.
 Flags common misconfigurations.
 """
 import shlex
@@ -104,6 +104,17 @@ def format_caa(record) -> str:
     return f'{flags} {tag} "{value}"'
 
 
+def format_ds(record) -> str:
+    """Render a DS record as key tag, algorithm, digest type and digest (RFC 4034)."""
+    tag = getattr(record, "key_tag", None)
+    if tag is None:
+        return str(record)
+    digest = getattr(record, "digest", b"")
+    if isinstance(digest, (bytes, bytearray)):
+        digest = digest.hex().upper()
+    return f"{tag} {record.algorithm} {record.digest_type} {digest}"
+
+
 def caa_lookup(resolver, target: str) -> tuple:
     """Find the CAA records that apply to *target*.
 
@@ -166,6 +177,9 @@ def run(target: str) -> DnsResult:
     result.caa_host = target.rstrip(".").lower()
     result.caa_source, result.caa = caa_lookup(resolver, target)
 
+    # DS — a DS record in the parent zone means the domain is signed with DNSSEC
+    result.ds = [format_ds(r) for r in _query(resolver, target, "DS")]
+
     # ── Issues ────────────────────────────────────────────────────────
     if not result.a:
         result.issues.append("No A records — domain may not resolve")
@@ -201,6 +215,11 @@ def run(target: str) -> DnsResult:
         result.issues.append(
             "No CAA records — any certificate authority may issue certificates for this domain"
         )
+    if not result.ds:
+        result.issues.append(
+            "No DS record — domain is not signed with DNSSEC, so resolvers cannot "
+            "verify its DNS answers"
+        )
 
     return result
 
@@ -234,6 +253,10 @@ def display(result: DnsResult) -> None:
         print(f"  CAA   : ✅ {'; '.join(result.caa)}{note}")
     else:
         print("  CAA   : ❌ not found")
+    if result.ds:
+        print(f"  DS    : ✅ {'; '.join(result.ds)}")
+    else:
+        print("  DS    : ❌ not found (not signed with DNSSEC)")
     if result.issues:
         print(f"\n  ⚠️  Issues:")
         for issue in result.issues:

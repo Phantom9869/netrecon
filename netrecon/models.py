@@ -17,6 +17,7 @@ class DnsResult:
     caa:    list[str] = field(default_factory=list)
     caa_source: str | None = None
     caa_host: str | None = None
+    ds:     list[str] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
 
 
